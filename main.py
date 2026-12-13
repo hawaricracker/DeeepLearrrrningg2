@@ -1,130 +1,178 @@
 import argparse
+import gc
+import json
+from collections import Counter
+from pathlib import Path
 
-parser = argparse.ArgumentParser()
-parser.add_argument("--model", type=str, required=True)
-parser.add_argument("--epoch", type=int, required=True)
-parser.add_argument("--size", type=int, required=True)
-args = parser.parse_args()
-
-import numpy as np
 import torch
 import matplotlib
-matplotlib.use('Agg')
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
-from collections import Counter
 
 import preprocessing
-from preprocessing import load_and_filter_data, augment_data, create_dataloaders, set_seed
+from preprocessing import (
+    load_and_filter_data,
+    augment_data,
+    build_eval_arrays,
+    create_dataloaders,
+    set_seed,
+)
 from model import create_model
 from train import train_model, plot_training_curves
 from test import evaluate_model
 
-# ── Konfigurasi ───────────────────────────────────────────────────────────────────
-preprocessing.SIZE = args.size
-SIZE = args.size
-maks_sampel = 55000
-LR = 5e-3
-EPOCHS = args.epoch
-BATCH_SIZE = 16
 
-device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
-print(f'Using device       : {device}')
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Reproduksi & Eksperimen Klasifikasi Plankton WHOI (81 kelas, 64x64 grayscale)"
+    )
+    # Model & protokol Table I paper (default persis paper)
+    parser.add_argument(
+        "--model",
+        type=str,
+        required=True,
+        help="Nama model: Si-Recon, Si-DSC, linet, efficientnet, shufflenet, mobilenet, yolo, HySwinFormer",
+    )
+    parser.add_argument("--epoch", type=int, default=120, help="Jumlah epoch (Table I paper: 120)")
+    parser.add_argument("--size", type=int, default=64, help="Ukuran citra input persegi (paper: 64)")
+    parser.add_argument("--batch-size", type=int, default=16, help="Batch size (Table I paper: 16)")
+    parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate (Table I paper: 1e-3)")
+    parser.add_argument("--seed", type=int, default=13, help="Random seed (Table I paper: 13)")
 
-set_seed(13)
+    # Dataset split protokol paper (81 kelas: 100 train / 15 val / 25 test = 11.340 gambar)
+    parser.add_argument("--min-train-samples", type=int, default=100, help="Ambang minimal sampel per kelas di train")
+    parser.add_argument("--train-per-class", type=int, default=100, help="Sampel train per kelas (paper: 100)")
+    parser.add_argument("--val-per-class", type=int, default=15, help="Sampel val per kelas (paper: 15)")
+    parser.add_argument("--test-per-class", type=int, default=25, help="Sampel test per kelas (paper: 25)")
 
-if __name__ == '__main__':
+    # Opsi eksperimen peningkatan kinerja
+    parser.add_argument("--loss", type=str, default="ce", choices=["ce", "focal"], help="Loss function (default: ce)")
+    parser.add_argument("--optimizer", type=str, default="adam", choices=["adam", "adamw", "sgd"], help="Optimizer (default: adam)")
+    parser.add_argument("--weight-decay", type=float, default=0.0, help="Weight decay (default: 0.0)")
+    parser.add_argument("--momentum", type=float, default=0.9, help="Momentum untuk SGD (default: 0.9)")
+    parser.add_argument("--label-smoothing", type=float, default=0.0, help="Label smoothing (default: 0.0)")
+    parser.add_argument("--eta-min", type=float, default=0.0, help="eta_min untuk CosineAnnealingLR (default: 0.0)")
+    parser.add_argument("--dropout", type=float, default=0.0, help="Dropout head untuk eksperimen regularisasi (default: 0.0)")
+    parser.add_argument(
+        "--square-pad",
+        action="store_true",
+        help="Gunakan border-median square padding sebelum resize 64x64 (Exp-1/2/3)",
+    )
+
+    # Output
+    parser.add_argument("--save-dir", type=str, default="results", help="Direktori output hasil training & evaluasi")
+    parser.add_argument("--run-name", type=str, default="", help="Suffix nama eksperimen (opsional)")
+    return parser.parse_args()
+
+
+def _save_dist_plot(data_split, title: str, out_path: Path):
+    counts = Counter([d["label"] for d in data_split])
+    xs = sorted(counts.keys())
+    ys = [counts[k] for k in xs]
+    plt.figure(figsize=(10, 4))
+    plt.bar(xs, ys, color="orange", alpha=0.75, edgecolor="black")
+    plt.xlabel("Class Index")
+    plt.ylabel("Frequency")
+    plt.title(title)
+    plt.grid(True, alpha=0.3)
+    plt.tight_layout()
+    plt.savefig(out_path, dpi=180, bbox_inches="tight")
+    plt.close()
+
+
+if __name__ == "__main__":
+    args = parse_args()
+    preprocessing.SIZE = args.size
+
+    out_dir = Path(args.save_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    run_tag = f"{args.model}_{args.run_name}" if args.run_name else args.model
+
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    print(f"Using device       : {device}")
+    if torch.cuda.is_available():
+        print(f"GPU                : {torch.cuda.get_device_name(0)}")
+    print(f"Run Tag            : {run_tag}")
+    print(f"Output Dir         : {out_dir.resolve()}")
+
+    set_seed(args.seed)
+
+    # ── Load & filter data (81 kelas, 100/15/25) ───────────────────────────────
     from datasets import load_dataset
     ds = load_dataset("nf-whoi/whoi-plankton-small")
 
-    # ── Load & filter data ──────────────────────────────────────────────────────
-    data_train, data_test, data_val, label_counts, new_map_label = load_and_filter_data(ds, maks_sampel)
+    data_train, data_test, data_val, new_to_name, new_map_label = load_and_filter_data(
+        ds,
+        min_train_samples=args.min_train_samples,
+        train_per_class=args.train_per_class,
+        val_per_class=args.val_per_class,
+        test_per_class=args.test_per_class,
+    )
+    del ds
+    gc.collect()
 
-    # Plot distribusi train sebelum augmentasi
-    label_counts_plot = Counter([d['label'] for d in data_train])
-    plt.figure()
-    plt.bar(list(label_counts_plot.keys()), list(label_counts_plot.values()),
-            color='orange', alpha=0.7, edgecolor='black')
-    plt.xlabel('Label'); plt.ylabel('Frequency')
-    plt.title('Distribution of Train Image Labels (after filter)')
-    plt.grid(True, alpha=0.3)
-    plt.savefig(f"distribution_train_{args.model}.png", dpi=300, bbox_inches="tight")
+    num_classes = len(new_to_name)
+    with open(out_dir / "label_mapping.json", "w", encoding="utf-8") as f:
+        json.dump({str(k): v for k, v in new_to_name.items()}, f, indent=2)
 
-    # Plot distribusi test
-    plt.figure(figsize=(10, 10))
-    label_counts_test = Counter([d['label'] for d in data_test])
-    labels = list(label_counts_test.keys())
-    counts = list(label_counts_test.values())
-    plt.bar(labels, counts, color='orange', alpha=0.7, edgecolor='black')
-    plt.xlabel('Label Value')
-    plt.ylabel('Frequency')
-    plt.title('Distribution of Test Image Labels')
-    plt.grid(True, alpha=0.3)
-    plt.savefig(f"distribution_test_{args.model}.png", dpi=300, bbox_inches="tight")
+    _save_dist_plot(data_train, f"Train Distribution ({num_classes} classes)", out_dir / f"dist_train_{run_tag}.png")
+    _save_dist_plot(data_val, f"Val Distribution ({num_classes} classes)", out_dir / f"dist_val_{run_tag}.png")
+    _save_dist_plot(data_test, f"Test Distribution ({num_classes} classes)", out_dir / f"dist_test_{run_tag}.png")
 
-    # Plot distribusi validation
-    plt.figure(figsize=(10, 10))
-    label_counts_val = Counter([d['label'] for d in data_val])
-    labels = list(label_counts_val.keys())
-    counts = list(label_counts_val.values())
-    plt.bar(labels, counts, color='orange', alpha=0.7, edgecolor='black')
-    plt.xlabel('Label Value')
-    plt.ylabel('Frequency')
-    plt.title('Distribution of Val Image Labels')
-    plt.grid(True, alpha=0.3)
-    plt.savefig(f"distribution_val_{args.model}.png", dpi=300, bbox_inches="tight")
-
-    label_counts = Counter([d['label'] for d in data_train])
-    print(f"Data train setelah filter : {len(data_train)} gambar, "
-          f"{len(label_counts)} kelas")
-
-    # Plot distribusi sebelum aug
-    plt.figure()
-    plt.bar(list(label_counts.keys()), list(label_counts.values()),
-            color='orange', alpha=0.7, edgecolor='black')
-    plt.xlabel('Label'); plt.ylabel('Frequency')
-    plt.title('Distribution of Train Image Labels (before aug)')
-    plt.grid(True, alpha=0.3)
-    plt.savefig(f"distribution1_{args.model}.png", dpi=300, bbox_inches="tight")
-    plt.close()
-
+    # Hitung bobot kelas terurut 0..num_classes-1 (dipakai hanya jika --loss focal)
+    train_counts = Counter([d["label"] for d in data_train])
     weighted_class = [
-        len(data_train) / (len(label_counts) * label_counts[i]) for i in label_counts
+        len(data_train) / (num_classes * train_counts[i]) for i in range(num_classes)
     ]
 
-    # ── Augmentasi sequential ──────────────────────────────────────────────────
-    train_img = augment_data(data_train, label_counts)
+    # ── Augmentasi train (7x) & konversi val/test ──────────────────────────────
+    tr_pair = augment_data(data_train, size=args.size, square_pad=args.square_pad, seed=args.seed)
+    va_pair = build_eval_arrays(data_val, size=args.size, square_pad=args.square_pad)
+    te_pair = build_eval_arrays(data_test, size=args.size, square_pad=args.square_pad)
+    del data_train, data_val, data_test
+    gc.collect()
 
-    # Plot distribusi setelah augmentasi
-    label_counts1 = Counter([d['label'] for d in train_img])
-    plt.figure()
-    plt.bar(list(label_counts1.keys()), list(label_counts1.values()),
-            color='orange', alpha=0.7, edgecolor='black')
-    plt.xlabel('Label'); plt.ylabel('Frequency')
-    plt.title('Distribution of Train Image Labels (after aug)')
-    plt.grid(True, alpha=0.3)
-    plt.savefig(f"distribution2_{args.model}.png", dpi=300, bbox_inches="tight")
-    plt.close()
-
-    print(f"Label unik : {np.unique([d['label'] for d in train_img])}")
-
-    # ── DataLoaders ────────────────────────────────────────────────────────────
     train_loader, val_loader, test_loader = create_dataloaders(
-        train_img, data_val, data_test, BATCH_SIZE
+        tr_pair, va_pair, te_pair, batch_size=args.batch_size, seed=args.seed
     )
 
     # ── Model ──────────────────────────────────────────────────────────────────
-    num_classes = len(label_counts)
-    model = create_model(args.model, num_classes, device, input_size=SIZE)
-
-    # ── Training ───────────────────────────────────────────────────────────────
-    best_model, best_val_acc, history = train_model(
-        model, train_loader, val_loader, device, args.model,
-        epochs=EPOCHS, lr=LR, weighted_class=weighted_class
+    set_seed(args.seed)
+    model = create_model(
+        args.model, num_classes, device, input_size=args.size, dropout=args.dropout
     )
 
-    # ── Plot training curves ───────────────────────────────────────────────────
-    plot_training_curves(history, args.model)
+    # ── Training ───────────────────────────────────────────────────────────────
+    best_model, best_val_acc, history, log_file = train_model(
+        model,
+        train_loader,
+        val_loader,
+        device,
+        args.model,
+        epochs=args.epoch,
+        lr=args.lr,
+        loss_type=args.loss,
+        optimizer_name=args.optimizer,
+        weight_decay=args.weight_decay,
+        momentum=args.momentum,
+        label_smoothing=args.label_smoothing,
+        eta_min=args.eta_min,
+        weighted_class=weighted_class,
+        save_dir=str(out_dir),
+        run_tag=run_tag,
+    )
 
-    # ── Test evaluasi ──────────────────────────────────────────────────────────
-    log_file = f"training_{args.model}.log"
-    metrics = evaluate_model(best_model, test_loader, device, args.model, log_file, SIZE)
+    plot_training_curves(history, run_tag, save_dir=str(out_dir))
+
+    # ── Evaluasi Test Set & Export ONNX ────────────────────────────────────────
+    evaluate_model(
+        best_model,
+        test_loader,
+        device,
+        args.model,
+        log_file,
+        size=args.size,
+        save_dir=str(out_dir),
+        run_tag=run_tag,
+        label_names=new_to_name,
+    )

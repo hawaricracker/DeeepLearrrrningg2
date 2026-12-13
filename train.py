@@ -1,136 +1,215 @@
-import torch
-import torch.nn as nn
-import torch.optim as optim
-from typing import Optional
-from torch import Tensor
-import torch.nn.functional as F
 import copy
 import time
+from pathlib import Path
+from typing import Optional
+
+import pandas as pd
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+import torch.optim as optim
+from torch import Tensor
+
 import matplotlib
-matplotlib.use('Agg')
+matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-class Focal_Loss(nn.CrossEntropyLoss):
-    __constants__ = ["ignore_index", "reduction", "label_smoothing"]
-    ignore_index: int
-    label_smoothing: float
+from model import extract_logits
 
-    def __init__(
-        self,
-        weight: Optional[Tensor] = None,
-        size_average=None,
-        ignore_index: int = -100,
-        reduce=None,
-        reduction: str = "none",
-        label_smoothing: float = 0.0,
-    ) -> None:
-        super().__init__(weight, size_average, ignore_index, reduce, reduction, label_smoothing)
-        self.ignore_index = ignore_index
+
+class Focal_Loss(nn.Module):
+    """Opsional Focal Loss (tersedia via --loss focal; default paper adalah CrossEntropyLoss)."""
+
+    def __init__(self, gamma: float = 2.0, label_smoothing: float = 0.0):
+        super().__init__()
+        self.gamma = gamma
         self.label_smoothing = label_smoothing
 
-    def forward(self, input: Tensor, target: Tensor, alpha: Tensor) -> Tensor:
+    def forward(self, inputs: Tensor, targets: Tensor, alpha: Optional[Tensor] = None) -> Tensor:
         ce = F.cross_entropy(
-            input,
-            target,
-            weight=self.weight,
-            ignore_index=self.ignore_index,
-            reduction=self.reduction,
-            label_smoothing=self.label_smoothing,
+            inputs, targets, reduction="none", label_smoothing=self.label_smoothing
         )
+        pt = torch.exp(-ce)
+        focal = ((1.0 - pt) ** self.gamma) * ce
+        if alpha is not None:
+            alpha_t = alpha.to(inputs.device)[targets]
+            focal = alpha_t * focal
+        return focal.mean()
 
-        fl = []
 
-        for i in range(len(target)):
-            fl.append(alpha[target[i]]*((1-torch.exp(-ce[i]))**2)*ce[i])
+def _build_optimizer(model, optimizer_name: str, lr: float, weight_decay: float, momentum: float):
+    opt = optimizer_name.lower()
+    if opt == "adam":
+        return optim.Adam(model.parameters(), lr=lr, weight_decay=weight_decay)
+    if opt == "adamw":
+        return optim.AdamW(model.parameters(), lr=lr, weight_decay=weight_decay)
+    if opt == "sgd":
+        return optim.SGD(
+            model.parameters(),
+            lr=lr,
+            momentum=momentum,
+            nesterov=True,
+            weight_decay=weight_decay,
+        )
+    raise ValueError(f"Optimizer tidak dikenal: {optimizer_name}. Pilih: adam, adamw, sgd")
 
-        return torch.stack(fl).mean()
 
-def train_model(model, train_loader, val_loader, device, model_name,
-                epochs=100, lr=5e-3, weighted_class=None):
-    """Training loop + validation. Return best model, history."""
-    criterion = Focal_Loss()
-    optimizer = optim.Adam(model.parameters(), lr=lr)
-    scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs, eta_min=5e-6)
+def train_model(
+    model,
+    train_loader,
+    val_loader,
+    device,
+    model_name: str,
+    epochs: int = 120,
+    lr: float = 1e-3,
+    loss_type: str = "ce",
+    optimizer_name: str = "adam",
+    weight_decay: float = 0.0,
+    momentum: float = 0.9,
+    label_smoothing: float = 0.0,
+    eta_min: float = 0.0,
+    weighted_class=None,
+    save_dir: str = "results",
+    run_tag: Optional[str] = None,
+):
+    """
+    Training loop + validasi sesuai Table I paper:
+    - Default: CrossEntropyLoss, Adam (lr=1e-3), CosineAnnealingLR, 120 epochs,
+      best checkpoint berdasarkan validation accuracy tertinggi.
+    """
+    out_dir = Path(save_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    tag = run_tag or model_name
 
-    print("\nStart Training....")
-    log_file = f"training_{model_name}.log"
+    use_focal = loss_type.lower() == "focal"
+    if use_focal:
+        criterion = Focal_Loss(gamma=2.0, label_smoothing=label_smoothing)
+        alpha_tensor = (
+            torch.tensor(weighted_class, dtype=torch.float32, device=device)
+            if weighted_class is not None
+            else None
+        )
+    else:
+        criterion = nn.CrossEntropyLoss(label_smoothing=label_smoothing)
+        alpha_tensor = None
+
+    optimizer = _build_optimizer(model, optimizer_name, lr, weight_decay, momentum)
+    scheduler = optim.lr_scheduler.CosineAnnealingLR(optimizer, T_max=epochs, eta_min=eta_min)
+
+    log_file = out_dir / f"training_{tag}.log"
+    ckpt_file = out_dir / f"best_model_{tag}.pt"
+
+    print(
+        f"\nStart Training [{tag}] | loss={loss_type} (ls={label_smoothing}) | "
+        f"opt={optimizer_name} (lr={lr}, wd={weight_decay}) | epochs={epochs}"
+    )
+
     best_model = copy.deepcopy(model)
-    best_val_acc = 0.0
-    loss_hist, acc_hist, val_loss_hist, val_acc_hist = [], [], [], []
+    best_val_acc = -1.0
+    best_epoch = 0
+    history = {"loss": [], "acc": [], "val_loss": [], "val_acc": [], "lr": []}
+
+    with open(log_file, "w", encoding="utf-8") as f:
+        f.write(
+            f"Model={model_name} | Tag={tag} | Loss={loss_type} | LS={label_smoothing} | "
+            f"Opt={optimizer_name} | LR={lr} | WD={weight_decay} | Epochs={epochs}\n"
+        )
 
     for epoch in range(epochs):
         t_ep = time.time()
         model.train()
-        running_loss, correct = 0.0, 0
+        running_loss, correct, total = 0.0, 0, 0
 
         for inputs, labels in train_loader:
-            inputs, labels = inputs.to(device), labels.to(device)
+            inputs = inputs.to(device, non_blocking=True)
+            labels = labels.to(device, non_blocking=True)
+
             optimizer.zero_grad(set_to_none=True)
-            outputs = model(inputs)
-            if model_name == 'yolo':
-                outputs = outputs[:]
-            loss = criterion(outputs, labels, weighted_class)
+            outputs = extract_logits(model(inputs), model_name)
+            loss = criterion(outputs, labels, alpha_tensor) if use_focal else criterion(outputs, labels)
             loss.backward()
             optimizer.step()
-            running_loss += loss.item()
+
+            bs = labels.size(0)
+            running_loss += loss.item() * bs
             correct += (outputs.argmax(1) == labels).sum().item()
+            total += bs
 
         scheduler.step()
-        avg_loss = running_loss / len(train_loader)
-        accuracy = correct / len(train_loader.dataset)
-        loss_hist.append(avg_loss)
-        acc_hist.append(accuracy)
+        avg_loss = running_loss / total
+        accuracy = correct / total
 
         model.eval()
-        val_loss, correct_val = 0.0, 0
+        val_loss_sum, correct_val, total_val = 0.0, 0, 0
         with torch.no_grad():
             for inputs, labels in val_loader:
-                inputs, labels = inputs.to(device), labels.to(device)
-                outputs = model(inputs)
-                if model_name == 'yolo':
-                    outputs = outputs[0]
-                val_loss += criterion(outputs, labels, weighted_class).item() * labels.size(0)
+                inputs = inputs.to(device, non_blocking=True)
+                labels = labels.to(device, non_blocking=True)
+                outputs = extract_logits(model(inputs), model_name)
+                loss = criterion(outputs, labels, alpha_tensor) if use_focal else criterion(outputs, labels)
+                bs = labels.size(0)
+                val_loss_sum += loss.item() * bs
                 correct_val += (outputs.argmax(1) == labels).sum().item()
+                total_val += bs
 
-        avg_val_loss = val_loss / len(val_loader.dataset)
-        val_acc = correct_val / len(val_loader.dataset)
-        val_loss_hist.append(avg_val_loss)
-        val_acc_hist.append(val_acc)
+        avg_val_loss = val_loss_sum / total_val
+        val_acc = correct_val / total_val
+        cur_lr = scheduler.get_last_lr()[0]
+
+        history["loss"].append(avg_loss)
+        history["acc"].append(accuracy)
+        history["val_loss"].append(avg_val_loss)
+        history["val_acc"].append(val_acc)
+        history["lr"].append(cur_lr)
 
         if val_acc > best_val_acc:
             best_val_acc = val_acc
+            best_epoch = epoch + 1
             best_model = copy.deepcopy(model)
-            torch.save(best_model.state_dict(), f"best_model_{model_name}.pt")
+            torch.save(best_model.state_dict(), ckpt_file)
 
         ep_time = time.time() - t_ep
-        log_line = (f"Epoch [{epoch+1}/{epochs}]  "
-                    f"Loss: {avg_loss:.4f}  Acc: {accuracy:.4f}  "
-                    f"Val_Loss: {avg_val_loss:.4f}  Val_Acc: {val_acc:.4f}  "
-                    f"LR: {scheduler.get_last_lr()[0]:.2e}  "
-                    f"Time: {ep_time:.1f}s")
+        log_line = (
+            f"Epoch [{epoch + 1:3d}/{epochs}]  "
+            f"Loss: {avg_loss:.4f}  Acc: {accuracy:.4f}  "
+            f"Val_Loss: {avg_val_loss:.4f}  Val_Acc: {val_acc:.4f}  "
+            f"LR: {cur_lr:.2e}  Time: {ep_time:.1f}s"
+        )
         print(log_line)
-        with open(log_file, "a") as f:
+        with open(log_file, "a", encoding="utf-8") as f:
             f.write(log_line + "\n")
 
-    history = {
-        'loss': loss_hist, 'acc': acc_hist,
-        'val_loss': val_loss_hist, 'val_acc': val_acc_hist,
-    }
-    return best_model, best_val_acc, history
+    pd.DataFrame(history).to_csv(out_dir / f"history_{tag}.csv", index=False)
+    print(f"\nBest Val Acc: {best_val_acc:.4f} ({best_val_acc * 100:.2f}%) at Epoch {best_epoch}")
+    print(f"Checkpoint saved -> {ckpt_file}")
 
-def plot_training_curves(history, model_name):
-    """Plot loss & accuracy curves."""
+    history["best_epoch"] = best_epoch
+    return best_model, best_val_acc, history, str(log_file)
+
+
+def plot_training_curves(history, tag: str, save_dir: str = "results"):
+    """Plot loss & accuracy curves dan simpan ke save_dir."""
+    out_dir = Path(save_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    best_epoch = history.get("best_epoch", None)
+
     fig, axes = plt.subplots(1, 2, figsize=(14, 5))
-    axes[0].plot(history['loss'], label='Train Loss')
-    axes[0].plot(history['val_loss'], label='Val Loss')
-    axes[0].set(xlabel='Epoch', ylabel='Loss', title='Loss Curve')
-    axes[0].legend(); axes[0].grid(True, alpha=0.3)
+    axes[0].plot(history["loss"], label="Train Loss")
+    axes[0].plot(history["val_loss"], label="Val Loss")
+    axes[0].set(xlabel="Epoch", ylabel="Loss", title=f"{tag} — Loss Curve")
+    axes[0].legend()
+    axes[0].grid(True, alpha=0.3)
 
-    axes[1].plot(history['acc'], label='Train Acc')
-    axes[1].plot(history['val_acc'], label='Val Acc')
-    axes[1].set(xlabel='Epoch', ylabel='Accuracy', title='Accuracy Curve')
-    axes[1].legend(); axes[1].grid(True, alpha=0.3)
+    axes[1].plot(history["acc"], label="Train Acc")
+    axes[1].plot(history["val_acc"], label="Val Acc")
+    if best_epoch:
+        axes[1].axvline(best_epoch - 1, color="red", linestyle="--", alpha=0.6, label=f"Best Ep {best_epoch}")
+    axes[1].set(xlabel="Epoch", ylabel="Accuracy", title=f"{tag} — Accuracy Curve")
+    axes[1].legend()
+    axes[1].grid(True, alpha=0.3)
 
     plt.tight_layout()
-    plt.savefig(f"training_curves_{model_name}.png", dpi=300, bbox_inches="tight")
+    out_path = out_dir / f"training_curves_{tag}.png"
+    plt.savefig(out_path, dpi=220, bbox_inches="tight")
     plt.close()
+    print(f"Training curves saved -> {out_path}")

@@ -73,14 +73,14 @@ Berdasarkan pemeriksaan kode awal di repositori (`main.py`, `preprocessing.py`, 
 
 | No | File | Temuan Gap / Bug | Tindakan Perbaikan | PIC | Status |
 |---|---|---|---|---|---|
-| 1 | `preprocessing.py`, `main.py` | `maks_sampel = 55000` dan `prohibited_label = []` tidak memfilter kelas `< 100` dan tidak membatasi split `100/15/25` per kelas (masih 100 kelas imbalanced, bukan 81 kelas / 11.340 gambar). | Implementasikan filter `count(train) >= 100` (81 kelas) dan batasi sampling deterministik (seed 13): `100` train, `15` val, `25` test per kelas. | Anggota 1 | ⬜ |
-| 2 | `main.py`, `train.py` | Memakai `Focal_Loss` + `weighted_class` dan `LR = 5e-3`, sedangkan Table I paper memakai `CrossEntropyLoss` dan `LR = 1e-3`. | Jadikan `CrossEntropyLoss` dan `LR = 1e-3` sebagai default baseline paper; sediakan flag CLI (`--lr`, `--loss`, `--label-smoothing`, `--weight-decay`, `--dropout`) untuk eksperimen tambahan. | Anggota 1 | ⬜ |
-| 3 | `model.py` | `ShuffleNetV2` dan `EfficientNetB0` belum ada di `create_model()`. | Tambahkan `shufflenet_v2_x1_0(weights=None)` dan `efficientnet_b0(weights=None)` dari `torchvision.models`, modifikasi conv pertama ke `in_channels=1` dan head akhir ke `num_classes` (trained from scratch). | Anggota 2 | ⬜ |
-| 4 | `model.py` (L735–750) | `mobilenet`: lupa `.to(device)`, `bias=old_conv.bias` (harus boolean `old_conv.bias is not None`), dan hardcode `81` kelas. | Perbaiki konstruktor `Conv2d`, gunakan `num_classes`, dan pindahkan model ke `device`. | Anggota 2 | ⬜ |
-| 5 | `model.py` (L711–734), `train.py` (L70–71) | `yolo`: lupa `.to(device)`, butuh file `yolo26m-cls.pt` yang tidak ada di repo, dan `outputs = outputs[:]` saat training berpotensi error jika output bertipe tuple. | Muat arsitektur `yolo26m-cls` via `ultralytics` (unduh otomatis atau YAML config) dengan reset parameter from scratch, pindah ke `device`, dan seragamkan ekstraksi logits. | Anggota 2 | ⬜ |
-| 6 | `test.py` | Belum menyimpan prediksi mentah (`y_true`, `y_pred`) ke `.npy`/`.csv` sehingga belum bisa dipakai untuk McNemar's test. | Simpan `preds_{model}.npz` agar `mcnemar_test.py` dapat menghitung contingency table (Table III) dan mid-P value (Eq. 6). | Anggota 1 / 3 | ⬜ |
-| 7 | `requirements.txt` | Belum lengkap (`datasets`, `torchvision`, `onnx`, `onnxruntime`, `onnx-tool`, `scipy`, `ultralytics`, `psutil` belum tercantum). | Lengkapi `requirements.txt` agar 100% reproducible di Colab/Kaggle/Lokal. | Anggota 2 | ⬜ |
-| 8 | *(File Baru)* | Belum ada skrip uji McNemar, skrip benchmark ONNX, dan `PAPER_TO_CODE.md`. | Buat `mcnemar_test.py`, `benchmark_onnx.py`, dan `PAPER_TO_CODE.md`. | Anggota 1 & 3 | ⬜ |
+| 1 | `preprocessing.py`, `main.py` | `maks_sampel = 55000` dan `prohibited_label = []` tidak memfilter kelas `< 100` dan tidak membatasi split `100/15/25` per kelas (masih 100 kelas imbalanced, bukan 81 kelas / 11.340 gambar). | Implementasikan filter `count(train) >= 100` (81 kelas) dan batasi sampling deterministik (seed 13): `100` train, `15` val, `25` test per kelas, plus opsi `--square-pad`. | Anggota 1 | ✅ |
+| 2 | `main.py`, `train.py` | Memakai `Focal_Loss` + `weighted_class` dan `LR = 5e-3`, sedangkan Table I paper memakai `CrossEntropyLoss` dan `LR = 1e-3`. | Jadikan `CrossEntropyLoss` dan `LR = 1e-3` sebagai default baseline paper; sediakan flag CLI (`--lr`, `--loss`, `--optimizer`, `--label-smoothing`, `--weight-decay`, `--dropout`, `--square-pad`) untuk eksperimen tambahan. | Anggota 1 | ✅ |
+| 3 | `model.py` | `ShuffleNetV2` dan `EfficientNetB0` belum ada di `create_model()`. | Tambahkan `shufflenet_v2_x0_5(weights=None)` (sesuai 0.42M params Table IV paper) dan `efficientnet_b0(weights=None)` dari `torchvision.models`, modifikasi conv pertama ke `in_channels=1` dan head akhir ke `num_classes` (trained from scratch). | Anggota 2 | ✅ |
+| 4 | `model.py` | `mobilenet`: lupa `.to(device)`, `bias=old_conv.bias` (harus boolean `old_conv.bias is not None`), dan hardcode `81` kelas. | Perbaiki konstruktor `Conv2d`, gunakan `num_classes`, dan pindahkan model ke `device`. | Anggota 2 | ✅ |
+| 5 | `model.py`, `train.py`, `test.py` | `yolo`: lupa `.to(device)`, butuh file `yolo26m-cls.pt` yang tidak ada di repo, dan output eval Ultralytics berupa tuple `(probs, logits)`. | Muat arsitektur `yolo26m-cls` via `ultralytics` (unduh otomatis jika belum ada) dengan reset parameter from scratch, pindah ke `device`, dan seragamkan ekstraksi raw logits via `extract_logits()`. | Anggota 2 | ✅ |
+| 6 | `test.py` | Belum menyimpan prediksi mentah (`y_true`, `y_pred`) ke `.npz` sehingga belum bisa dipakai untuk McNemar's test. | Simpan `preds_{tag}.npz`, `per_class_{tag}.csv`, `metrics_{tag}.json`, Macro ROC curve, dan export ONNX (`opset 17`). | Anggota 1 / 3 | ✅ |
+| 7 | `requirements.txt`, `.gitignore` | Belum lengkap (`datasets`, `torchvision`, `onnx`, `onnxruntime`, `onnx-tool`, `scipy`, `ultralytics`, `psutil` belum tercantum) dan belum ada `.gitignore`. | Lengkapi `requirements.txt` (hapus stdlib `argparse`) dan tambahkan `.gitignore`. | Anggota 2 | ✅ |
+| 8 | *(File Baru)* | Belum ada skrip uji McNemar, skrip benchmark ONNX, `PAPER_TO_CODE.md`, dan notebook Colab/Kaggle. | Buat `mcnemar_test.py`, `benchmark_onnx.py`, `PAPER_TO_CODE.md`, dan masukkan 3 notebook inti ke `notebooks/`. | Anggota 1 & 3 | ✅ |
 
 ---
 
@@ -92,9 +92,9 @@ Untuk memenuhi syarat **1–3 eksperimen tambahan** yang berpotensi meningkatkan
 
 | ID | Nama Eksperimen | Perubahan dari Baseline Paper | Hipotesis | Target Evaluasi |
 |---|---|---|---|---|
-| **Exp-1** | **Label Smoothing + AdamW Weight Decay** | Ganti `CrossEntropyLoss()` → `CrossEntropyLoss(label_smoothing=0.1)` dan `Adam` → `AdamW(lr=1e-3, weight_decay=1e-4)`. | Mengurangi overconfidence pada 81 kelas plankton yang secara morfologi mirip (misal *pennates_on_diatoms*, *other_interaction*), menekan gap train-val. | Accuracy, Macro F1, ROC-AUC, Calibration / Val Loss |
-| **Exp-2** | **Regularisasi Arsitektur (Dropout)** | Menambahkan `nn.Dropout(p=0.3)` sebelum layer `Linear` pada head klasifikasi `Si-DSC` (dan/atau `Si-Recon`), serta opsi `Dropout2d(p=0.1)` di blok akhir. | Memaksa jaringan mempelajari fitur morfologi yang lebih robust dan tidak menghafal noise latar belakang citra mikroskop. | Accuracy, Macro F1, Gap Train-Val |
-| **Exp-3** | **Enhanced Data Augmentation + Kombinasi Terbaik** | Menambahkan augmentasi ringan yang cocok untuk citra mikroskop grayscale (*Random Affine/Translation*, *Random Erasing / Cutout*, atau *Mixup α=0.2*) dikombinasikan dengan konfigurasi terbaik dari Exp-1 & Exp-2. | Meningkatkan keragaman variasi posisi, oklusi, dan kontras plankton sehingga akurasi test melampaui 79.75% (`Si-DSC`) / 79.95% (`Si-Recon`) tanpa menambah MACs/parameter saat inferensi. | Accuracy, Macro F1, Confusion Matrix kelas sulit |
+| **Exp-1** | **Square Pad → Resize (Ablation Resize)** | Ganti *Direct Resize* `64×64` → **Square Pad (border median) → Resize `64×64`** (`--square-pad`), hyperparameter lain tetap persis Table I paper. | Menjaga rasio aspek morfologi spesies plankton memanjang (*Guinardia*, *Mix_elongated*, *Rhizosolenia*) agar tidak terdistorsi. | Accuracy, Macro F1, Error Analysis kelas memanjang |
+| **Exp-2** | **Square Pad + Label Smoothing + Dropout + AdamW** | Square Pad + `CrossEntropyLoss(label_smoothing=0.1)` + `Dropout(0.3)` + `AdamW(lr=1e-3, weight_decay=1e-4)`. | Menekan overfitting (`100%` train vs ~`79%` val) dan overconfidence pada 81 kelas plankton yang mirip. | Accuracy, Macro F1, ROC-AUC, Gap Train-Val |
+| **Exp-3** | **Square Pad + Label Smoothing + Dropout + SGD Nesterov** | Square Pad + `label_smoothing=0.1` + `Dropout(0.3)` + `SGD(lr=0.05/0.03, momentum=0.9, nesterov=True, weight_decay=5e-4)`. | Membandingkan generalisasi optimizer non-adaptif (SGD Nesterov) vs adaptif (Adam/AdamW) tanpa menambah MACs/parameter saat inferensi. | Accuracy, Macro F1, Confusion Matrix kelas sulit |
 
 > **Keunggulan strategi ini:** Ketiga eksperimen ini **tidak menambah jumlah parameter maupun MACs saat inferensi** (Dropout & augmentasi hanya aktif saat training), sehingga tetap mempertahankan keunggulan efisiensi komputasi `Si-DSC`!
 
@@ -187,18 +187,22 @@ Agar tidak terjadi konflik kode saat bekerja paralel:
 
 ```text
 .
+├── .gitignore                 # Abaikan bobot besar (.pt, .onnx), zip, cache, log
 ├── README.md                  # Dokumentasi utama, rancangan kerja, & panduan reproduksi
-├── PAPER_TO_CODE.md           # Peta detail konsep/persamaan/tabel paper ke file & baris kode
+├── PAPER_TO_CODE.md           # Peta detail konsep/persamaan/tabel paper ke file & kode
 ├── requirements.txt           # Daftar dependensi Python lengkap
 ├── main.py                    # Entrypoint utama training & evaluasi (baseline & eksperimen)
-├── preprocessing.py           # Loading HuggingFace, filter 81 kelas, split 100/15/25, augmentasi
+├── preprocessing.py           # Loading HuggingFace, filter 81 kelas, split 100/15/25, augmentasi, square-pad
 ├── model.py                   # Definisi 7 arsitektur paper (+ opsi Dropout eksperimen)
-├── train.py                   # Training loop, loss, Adam/AdamW, CosineAnnealingLR, checkpointing
-├── test.py                    # Evaluasi metrik (Table II), confusion matrix, ROC, export ONNX
-├── mcnemar_test.py            # Uji statistik McNemar mid-P (Table III & Eq. 6) [To-Do]
-├── benchmark_onnx.py          # Benchmark Params, MACs (onnx-tool) & FPS (onnxruntime) [To-Do]
-├── notebooks/                 # Notebook runner untuk Google Colab / Kaggle GPU [To-Do]
-└── results/                   # Rekap metrik CSV, grafik training curves, confusion matrix [To-Do]
+├── train.py                   # Training loop, CE/Focal loss, Adam/AdamW/SGD, CosineAnnealingLR
+├── test.py                    # Evaluasi metrik (Eq. 1–5), preds_*.npz, confusion matrix, Macro ROC, export ONNX
+├── mcnemar_test.py            # Uji statistik McNemar mid-P (Table III & Eq. 6)
+├── benchmark_onnx.py          # Benchmark Params, MACs, Memory (onnx-tool) & FPS/CPU (onnxruntime)
+├── notebooks/                 # Notebook runner self-contained untuk Google Colab / Kaggle GPU
+│   ├── 01_Si_Recon_Reproduction_and_Experiments.ipynb
+│   ├── 02_Si_DSC_Reproduction_and_Experiments.ipynb
+│   └── 03_Li_Net_Reproduction_and_Experiments.ipynb
+└── results/                   # Output training, rekap metrik CSV, grafik, confusion matrix
 ```
 
 ---
@@ -212,41 +216,50 @@ cd DeeepLearrrrningg2
 pip install -r requirements.txt
 ```
 
-### 9.2 Menjalankan Reproduksi Baseline Paper
-*(Catatan: Perintah di bawah mencerminkan antarmuka CLI target setelah perbaikan pada Tabel Bagian 3 diselesaikan).*
+### 9.2 Menjalankan Reproduksi Baseline Paper & Eksperimen (CLI)
 ```bash
-# Fase 1: 3 Model Utama (Coaching Clinic 2)
+# Fase 1: 3 Model Utama (Baseline persis Table I Paper)
 python main.py --model Si-Recon --epoch 120 --size 64
 python main.py --model Si-DSC --epoch 120 --size 64
 python main.py --model linet --epoch 120 --size 64
 
-# Fase 2: 4 Model Baseline
+# Fase 2: 4 Model Baseline (from scratch, grayscale 1-ch, 81 kelas)
 python main.py --model efficientnet --epoch 120 --size 64
 python main.py --model shufflenet --epoch 120 --size 64
 python main.py --model mobilenet --epoch 120 --size 64
 python main.py --model yolo --epoch 120 --size 64
+
+# Contoh Eksperimen Peningkatan Kinerja pada Si-DSC:
+# Exp-1: Square Pad (border median) -> Resize 64x64
+python main.py --model Si-DSC --square-pad --run-name exp1_square_pad
+
+# Exp-2: Square Pad + Label Smoothing (0.1) + Dropout (0.3) + AdamW
+python main.py --model Si-DSC --square-pad --dropout 0.3 --label-smoothing 0.1 --optimizer adamw --weight-decay 1e-4 --eta-min 1e-6 --run-name exp2_adamw
+
+# Exp-3: Square Pad + Label Smoothing (0.1) + Dropout (0.3) + SGD Nesterov
+python main.py --model Si-DSC --square-pad --dropout 0.3 --label-smoothing 0.1 --optimizer sgd --lr 0.05 --weight-decay 5e-4 --eta-min 1e-5 --run-name exp3_sgd
 ```
 
-### 9.3 Menjalankan Uji Statistik & Benchmark ONNX *(Setelah Skrip Selesai)*
+### 9.3 Menjalankan Uji Statistik & Benchmark ONNX
 ```bash
-# Uji McNemar mid-P antara Si-Recon dan Si-DSC
+# Uji McNemar mid-P antara Si-Recon dan Si-DSC (Table III & Eq. 6)
 python mcnemar_test.py --pred-a results/preds_Si-Recon.npz --pred-b results/preds_Si-DSC.npz
 
-# Benchmark ONNX (Params, MACs, Memory, Inference FPS)
-python benchmark_onnx.py --onnx-dir checkpoints/ --runs 1000
+# Benchmark ONNX (Params, MACs, Memory via onnx-tool & FPS/CPU via onnxruntime)
+python benchmark_onnx.py --onnx-dir results/ --runs 1000 --out results/benchmark_table4.csv
 ```
 
 ---
 
 ## 10. Checklist Luaran Akhir (Deadline: Senin, 14 Des 2026, 23:59 WIB)
 
-- [ ] Pipeline data 100% sesuai paper (81 kelas, split 100/15/25 = 11.340 gambar, `64×64` grayscale, seed `13`).
+- [x] Pipeline data 100% sesuai paper (81 kelas, split 100/15/25 = 11.340 gambar, `64×64` grayscale, seed `13`).
 - [ ] Reproduksi 3 model utama (`Si-Recon`, `Si-DSC`, `Li-Net`) siap untuk Coaching Clinic 2 (9 Des).
 - [ ] Reproduksi lengkap 7 model paper dengan capaian target **≥ 95%** angka paper.
-- [ ] Uji statistik McNemar mid-P (`Si-Recon` vs `Si-DSC`) selesai.
-- [ ] Benchmark ONNX (`Params`, `MACs`, `Memory`, `FPS`) selesai + analisis perbedaan perangkat keras.
-- [ ] 1–3 Eksperimen tambahan (Label Smoothing + AdamW, Dropout, Enhanced Augmentation) selesai & dianalisis.
-- [ ] `PAPER_TO_CODE.md` lengkap memetakan persamaan, arsitektur, dan protokol paper ke kode.
+- [ ] Uji statistik McNemar mid-P (`Si-Recon` vs `Si-DSC`) selesai *(skrip `mcnemar_test.py` sudah siap)*.
+- [ ] Benchmark ONNX (`Params`, `MACs`, `Memory`, `FPS`) selesai + analisis perbedaan perangkat keras *(skrip `benchmark_onnx.py` sudah siap)*.
+- [ ] 1–3 Eksperimen tambahan (Square Pad, Label Smoothing + Dropout + AdamW, SGD Nesterov) selesai & dianalisis *(kode & notebook sudah siap)*.
+- [x] `PAPER_TO_CODE.md` lengkap memetakan persamaan, arsitektur, dan protokol paper ke kode.
 - [ ] Kode terverifikasi dapat dijalankan langsung mengikuti instruksi di `README.md`.
 - [ ] Laporan Teknis format **IEEE (4–6 halaman PDF)** lengkap dengan tabel, grafik, dan sitasi.
 - [ ] Video penjelasan **YouTube (maks. 15 menit)** dengan ketiga anggota tampil menjelaskan bagiannya.

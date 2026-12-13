@@ -1,7 +1,16 @@
-argparse
 numpy
+pandas
+scipy
 torch
+torchvision
 matplotlib
 opencv-python
 pillow
 scikit-learn
+datasets
+onnx
+onnxruntime
+onnx-tool
+onnxscript
+ultralytics
+psutil

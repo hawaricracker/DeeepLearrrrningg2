@@ -1,8 +1,14 @@
+import os
+import math
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-import math
-from torchvision.models import mobilenet_v3_small, MobileNet_V3_Small_Weights
+from torchvision.models import (
+    mobilenet_v3_small,
+    shufflenet_v2_x0_5,
+    shufflenet_v2_x1_0,
+    efficientnet_b0,
+)
 
 class ConvBNAct(nn.Module):
     def __init__(self, in_channels, out_channels, kernel_size=3, stride=1, padding=1, groups=1, use_act=True):
@@ -184,7 +190,7 @@ class LSCD_Clsf(nn.Module):
         return x
 
 class Plank_li_net(nn.Module):
-    def __init__(self, num_classes):
+    def __init__(self, num_classes, dropout: float = 0.0):
         super().__init__()
         self.backbone1 = nn.Sequential(HGStem(1, 16, 32), H2GBlock(32, 32), DWConv(32), H2GBlock(32, 32))
         self.backbone2 = nn.Sequential(DWConv(32), H2GBlock(32, 32), H2GBlock(32, 32))
@@ -199,6 +205,7 @@ class Plank_li_net(nn.Module):
         self.lscd1 = LSCD_Clsf(96, 96)
         self.lscd2 = LSCD_Clsf(128, 128)
         self.lscd3 = LSCD_Clsf(128, 128)
+        self.dropout = nn.Dropout(p=dropout) if dropout > 0.0 else nn.Identity()
         self.linear = nn.Linear(352, num_classes)
 
     def forward(self, x):
@@ -218,7 +225,7 @@ class Plank_li_net(nn.Module):
         adown_last_b3_cat = torch.cat([adown_last, b3], dim=1)
         adown_last_b3_cat = self.c2f1(adown_last_b3_cat)
         final_cat = torch.cat([self.lscd1(b2_b1_cat), self.lscd2(adown_b3_b2_cat), self.lscd3(adown_last_b3_cat)], dim=1)
-        return self.linear(final_cat)
+        return self.linear(self.dropout(final_cat))
 
 class SiReconBlock(nn.Module):
     def __init__(self, in_ch, out_ch):
@@ -236,7 +243,7 @@ class SiReconBlock(nn.Module):
         return self.relu(self.net(x) + self.proj(x))
 
 class Plank_SiRecon(nn.Module):
-    def __init__(self, num_classes):
+    def __init__(self, num_classes, dropout: float = 0.0):
         super().__init__()
         self.network = nn.Sequential(
             SiReconBlock(1, 32), nn.MaxPool2d(2),
@@ -244,9 +251,11 @@ class Plank_SiRecon(nn.Module):
             SiReconBlock(64, 128), nn.MaxPool2d(2),
             SiReconBlock(128, 256),
         )
-        self.linear = nn.Sequential(
-            nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Linear(256, num_classes)
-        )
+        head = [nn.AdaptiveAvgPool2d(1), nn.Flatten()]
+        if dropout > 0.0:
+            head.append(nn.Dropout(p=dropout))
+        head.append(nn.Linear(256, num_classes))
+        self.linear = nn.Sequential(*head)
 
     def forward(self, x):
         return self.linear(self.network(x))
@@ -269,9 +278,13 @@ class SiDSCConv(nn.Module):
         return self.relu(out)
 
 class Plank_SiDSC(nn.Module):
-    def __init__(self, num_classes):
+    def __init__(self, num_classes, dropout: float = 0.0):
         super().__init__()
-        self.linear = nn.Sequential(nn.AdaptiveAvgPool2d(1), nn.Flatten(), nn.Linear(512, num_classes))
+        head = [nn.AdaptiveAvgPool2d(1), nn.Flatten()]
+        if dropout > 0.0:
+            head.append(nn.Dropout(p=dropout))
+        head.append(nn.Linear(512, num_classes))
+        self.linear = nn.Sequential(*head)
         self.network = nn.Sequential(
             SiDSCConv(1, 64), nn.MaxPool2d(2),
             SiDSCConv(64, 128), nn.MaxPool2d(2),
@@ -697,60 +710,111 @@ class HySwinFormer(nn.Module):
 
         return x_swin + x_cnn
 
-def create_model(model_name, num_classes, device, input_size=None):
-    """Buat model berdasarkan nama, pindahkan ke device."""
-    if model_name == 'linet':
-        model = Plank_li_net(num_classes).to(device)
-    elif model_name == 'Si-Recon':
-        model = Plank_SiRecon(num_classes).to(device)
-    elif model_name == 'Si-DSC':
-        model = Plank_SiDSC(num_classes).to(device)
-    elif model_name == 'HySwinFormer':
+def extract_logits(outputs, model_name: str = ""):
+    """
+    Seragamkan ekstraksi raw logits dari output model.
+    Pada Ultralytics Classify saat eval(), output berupa tuple (probs_softmax, raw_logits).
+    """
+    if isinstance(outputs, (tuple, list)):
+        if len(outputs) >= 2 and isinstance(outputs[1], torch.Tensor) and outputs[1].ndim == 2:
+            first = outputs[0]
+            if (
+                isinstance(first, torch.Tensor)
+                and first.ndim == 2
+                and bool((first >= -1e-5).all())
+                and torch.allclose(
+                    first.sum(dim=1),
+                    torch.ones(first.size(0), device=first.device, dtype=first.dtype),
+                    atol=1e-3,
+                )
+            ):
+                return outputs[1]
+        return outputs[0]
+    return outputs
+
+
+def _to_grayscale_conv(old_conv: nn.Conv2d) -> nn.Conv2d:
+    return nn.Conv2d(
+        in_channels=1,
+        out_channels=old_conv.out_channels,
+        kernel_size=old_conv.kernel_size,
+        stride=old_conv.stride,
+        padding=old_conv.padding,
+        dilation=old_conv.dilation,
+        groups=old_conv.groups,
+        bias=old_conv.bias is not None,
+    )
+
+
+def create_model(model_name, num_classes, device, input_size=64, dropout: float = 0.0):
+    """Buat model berdasarkan nama (7 model paper + HySwinFormer), pindahkan ke device."""
+    key = model_name.strip().lower()
+
+    if key in ('linet', 'li-net'):
+        model = Plank_li_net(num_classes, dropout=dropout).to(device)
+    elif key in ('si-recon', 'sirecon'):
+        model = Plank_SiRecon(num_classes, dropout=dropout).to(device)
+    elif key in ('si-dsc', 'sidsc'):
+        model = Plank_SiDSC(num_classes, dropout=dropout).to(device)
+    elif key == 'hyswinformer':
         assert input_size is not None, "HySwinFormer requires --size"
         model = HySwinFormer(input_resolution=(input_size, input_size), num_classes=num_classes).to(device)
-    elif model_name == 'yolo':
-        obj = torch.load("yolo26m-cls.pt", weights_only=False)
-        model = obj['model']
-        old_conv = model.model[0].conv
-        new_conv = nn.Conv2d(
-            in_channels=1,
-            out_channels=old_conv.out_channels,
-            kernel_size=old_conv.kernel_size,
-            stride=old_conv.stride,
-            padding=old_conv.padding,
-            bias=old_conv.bias is not None
-        )
-        new_conv.weight.data = old_conv.weight.data.mean(dim=1, keepdim=True)
-        model.model[0].conv = new_conv
+    elif key in ('yolo', 'yolo26m-cls'):
+        weights_file = "yolo26m-cls.pt"
+        if os.path.exists(weights_file):
+            obj = torch.load(weights_file, weights_only=False)
+            model = obj['model']
+        else:
+            from ultralytics import YOLO
+            model = YOLO(weights_file).model
+
+        model.model[0].conv = _to_grayscale_conv(model.model[0].conv)
         old_linear = model.model[-1].linear
-        new_linear = nn.Linear(in_features=old_linear.in_features, out_features=num_classes, bias=old_linear.bias is not None)
-        model.model[-1].linear = new_linear
+        model.model[-1].linear = nn.Linear(
+            in_features=old_linear.in_features,
+            out_features=num_classes,
+            bias=old_linear.bias is not None,
+        )
         model = model.float()
-        for name, layer in model.named_modules():
+        # Latih dari nol tanpa pretrained weights sesuai Section III-B paper
+        for layer in model.modules():
             if hasattr(layer, 'reset_parameters'):
                 layer.reset_parameters()
-                print(f'Reset:{name}')
         for p in model.parameters():
             p.requires_grad = True
-    elif model_name == 'mobilenet':
+        model = model.to(device)
+    elif key in ('mobilenet', 'mobilenetv3'):
+        # Table IV paper: 1.59M params -> MobileNetV3-Small
         model = mobilenet_v3_small(weights=None)
-
-        old_conv = model.features[0][0]
-        model.features[0][0] = nn.Conv2d(
-            in_channels=1,
-            out_channels=old_conv.out_channels,
-            kernel_size=old_conv.kernel_size,
-            stride=old_conv.stride,
-            padding=old_conv.padding,
-            bias=old_conv.bias,
-        )
-
+        model.features[0][0] = _to_grayscale_conv(model.features[0][0])
         in_features = model.classifier[3].in_features
-        model.classifier[3] = nn.Linear(in_features, 81)
+        model.classifier[3] = nn.Linear(in_features, num_classes)
+        model = model.to(device)
+    elif key in ('shufflenet', 'shufflenetv2', 'shufflenetv2_x0_5'):
+        # Table IV paper: 0.42M params & 3.07M MACs -> ShuffleNetV2 x0.5
+        model = shufflenet_v2_x0_5(weights=None)
+        model.conv1[0] = _to_grayscale_conv(model.conv1[0])
+        model.fc = nn.Linear(model.fc.in_features, num_classes)
+        model = model.to(device)
+    elif key == 'shufflenetv2_x1_0':
+        model = shufflenet_v2_x1_0(weights=None)
+        model.conv1[0] = _to_grayscale_conv(model.conv1[0])
+        model.fc = nn.Linear(model.fc.in_features, num_classes)
+        model = model.to(device)
+    elif key in ('efficientnet', 'efficientnetb0'):
+        # Table IV paper: 4.08M params & 49.32M MACs -> EfficientNet-B0
+        model = efficientnet_b0(weights=None)
+        model.features[0][0] = _to_grayscale_conv(model.features[0][0])
+        in_features = model.classifier[1].in_features
+        model.classifier[1] = nn.Linear(in_features, num_classes)
+        model = model.to(device)
     else:
-        raise ValueError(f"Unknown model: {model_name}")
+        raise ValueError(
+            f"Unknown model: {model_name}. Pilih: Si-Recon, Si-DSC, linet, "
+            f"efficientnet, shufflenet, mobilenet, yolo, HySwinFormer"
+        )
 
     total = sum(p.numel() for p in model.parameters())
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
-    print(f"Total params: {total:,}  |  Trainable: {trainable:,}")
+    print(f"[{model_name}] Total params: {total:,} ({total/1e6:.2f}M)  |  Trainable: {trainable:,}")
     return model
