@@ -10,9 +10,9 @@ Repositori ini berisi implementasi ulang (reproduksi), eksperimen peningkatan ki
 
 | Anggota | Nama | NIM | GitHub | Peran Utama |
 |---|---|---|---|---|
-| **Anggota 1** | *(Isi Nama)* | *(Isi NIM)* | `@username1` | Data Pipeline (81 kelas), Protokol Reproduksi (Table I), Model Inti (`Si-Recon`, `Si-DSC`), & Uji McNemar |
-| **Anggota 2** | *(Isi Nama)* | *(Isi NIM)* | `@username2` | Model Kompleks (`Li-Net`) & 4 Baseline (`YOLO26m-cls`, `MobileNetV3`, `ShuffleNetV2`, `EfficientNetB0`), Perbaikan `model.py` |
-| **Anggota 3** | *(Isi Nama)* | *(Isi NIM)* | `@username3` | Eksperimen Peningkatan Kinerja (Regularisasi, Augmentasi, Label Smoothing), ONNX Benchmarking, & Integrasi Luaran (`v1.0`) |
+| **Anggota 1** | M. Royhan Alfitra | `123140146` | *(Isi GitHub)* | Data Pipeline (81 kelas), Protokol Reproduksi (Table I), Model Inti (`Si-Recon`, `Si-DSC`), & Uji McNemar |
+| **Anggota 2** | M. Fadhil Hawari | `123140147` | `@hawaricracker` | Model Kompleks (`Li-Net`) & 4 Baseline (`YOLO26m-cls`, `MobileNetV3`, `ShuffleNetV2`, `EfficientNetB0`), Perbaikan `model.py` |
+| **Anggota 3** | Muhammad Rafly Yahya Ramadhan | `123140148` | *(Isi GitHub)* | Eksperimen Peningkatan Kinerja (Square Pad, Label Smoothing, Dropout, Optimizer), ONNX Benchmarking, & Integrasi Luaran (`v1.0`) |
 
 > **Catatan Q&A Presentasi:** Sesuai ketentuan tugas besar, setiap anggota **wajib memahami dan mampu menjelaskan seluruh 6 lingkup kode** (preprocessing, arsitektur, training/validasi, pengujian, modifikasi peningkatan, dan protokol perbandingan), bukan hanya bagian yang dikerjakannya sendiri.
 
