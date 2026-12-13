@@ -18,9 +18,9 @@ Repositori ini berisi implementasi ulang (reproduksi), tiga skenario eksperimen 
 
 | Anggota | Nama | NIM | Email | GitHub | Fokus Kontribusi |
 |---|---|---|---|---|---|
-| **Anggota 1** | Muhammad Royhan Al-Fitra | `123140146` | `muhammad.123140146@student.ac.id` | — | Data Pipeline (81 kelas), Reproduksi & Eksperimen `Si-Recon`, Uji McNemar |
+| **Anggota 1** | Muhammad Royhan Al-Fitra | `123140146` | `muhammad.123140146@student.itera.ac.id` | — | Data Pipeline (81 kelas), Reproduksi & Eksperimen `Si-Recon`, Uji McNemar |
 | **Anggota 2** | M. Fadhil Hawari | `123140147` | `mfadhil.123140147@student.itera.ac.id` | `@hawaricracker` | Base Code, Arsitektur Model (`model.py`), Reproduksi & Eksperimen `Si-DSC` |
-| **Anggota 3** | Muhammad Rafly Yahya R | `123140148` | `muhammad.123140148@student.ac.id` | — | Reproduksi & Eksperimen `Li-Net`, Benchmark ONNX, Integrasi Kode & Laporan IEEE |
+| **Anggota 3** | Muhammad Rafly Yahya R | `123140148` | `muhammad.123140148@student.itera.ac.id` | — | Reproduksi & Eksperimen `Li-Net`, Benchmark ONNX, Integrasi Kode & Laporan IEEE |
 
 > **Catatan Q&A Presentasi:** Seluruh anggota memahami dan siap menjelaskan keseluruhan 6 lingkup kode (preprocessing, arsitektur, training/validasi, pengujian, modifikasi peningkatan, dan protokol perbandingan).
 
