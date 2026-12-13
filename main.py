@@ -35,7 +35,7 @@ def parse_args():
     )
     parser.add_argument("--epoch", type=int, default=120, help="Jumlah epoch (Table I paper: 120)")
     parser.add_argument("--size", type=int, default=64, help="Ukuran citra input persegi (paper: 64)")
-    parser.add_argument("--batch-size", type=int, default=16, help="Batch size (Table I paper: 16)")
+    parser.add_argument("--batch-size", type=int, default=512, help="Batch size (laporan: 512; Table I paper: 16)")
     parser.add_argument("--lr", type=float, default=1e-3, help="Learning rate (Table I paper: 1e-3)")
     parser.add_argument("--seed", type=int, default=13, help="Random seed (Table I paper: 13)")
 
@@ -62,6 +62,7 @@ def parse_args():
     # Output
     parser.add_argument("--save-dir", type=str, default="results", help="Direktori output hasil training & evaluasi")
     parser.add_argument("--run-name", type=str, default="", help="Suffix nama eksperimen (opsional)")
+    parser.add_argument("--resume", action="store_true", help="Lanjutkan training dari last_state_*.pt jika tersedia")
     return parser.parse_args()
 
 
@@ -133,7 +134,7 @@ if __name__ == "__main__":
     gc.collect()
 
     train_loader, val_loader, test_loader = create_dataloaders(
-        tr_pair, va_pair, te_pair, batch_size=args.batch_size, seed=args.seed
+        tr_pair, va_pair, te_pair, batch_size=args.batch_size, seed=args.seed, device=device
     )
 
     # ── Model ──────────────────────────────────────────────────────────────────
@@ -160,6 +161,7 @@ if __name__ == "__main__":
         weighted_class=weighted_class,
         save_dir=str(out_dir),
         run_tag=run_tag,
+        resume=args.resume,
     )
 
     plot_training_curves(history, run_tag, save_dir=str(out_dir))

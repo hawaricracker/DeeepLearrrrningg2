@@ -1,0 +1,7 @@
+Model,Source,Batch_Size,Accuracy,Macro_Recall,Macro_F1,Macro_Specificity,Macro_ROC_AUC,Paper_Ratio_Pct
+Si-Recon,Paper [1],16,0.7995,0.7995,0.7987,0.9975,0.9930,100.00
+Si-Recon,Reproduction_Baseline,512,0.7911,0.7911,0.7898,0.9974,0.9922,98.95
+Si-DSC,Paper [1],16,0.7975,0.7975,0.7940,0.9975,0.9921,100.00
+Si-DSC,Reproduction_Baseline,512,0.7378,0.7378,0.7373,0.9967,0.9901,92.51
+Li-Net,Paper [1],16,0.7269,0.7269,0.7284,0.9966,0.9889,100.00
+Li-Net,Reproduction_Baseline,512,0.6864,0.6864,0.6859,0.9961,0.9836,94.43

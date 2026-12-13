@@ -47,13 +47,14 @@ def evaluate_model(
 
     with torch.no_grad():
         for inputs, labels in test_loader:
-            inputs = inputs.to(device, non_blocking=True)
+            if inputs.device != device:
+                inputs = inputs.to(device, non_blocking=True)
             outputs = extract_logits(model(inputs), model_name)
             probs = torch.softmax(outputs, dim=1)
             preds = outputs.argmax(1)
 
             all_preds.extend(preds.cpu().numpy())
-            all_labels.extend(labels.numpy())
+            all_labels.extend(labels.cpu().numpy())
             all_probs.extend(probs.cpu().numpy())
 
     all_preds = np.array(all_preds)

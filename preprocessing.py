@@ -11,15 +11,15 @@ from torch.utils.data import DataLoader, Dataset
 SIZE = 64  # default ukuran input sesuai paper (64x64)
 
 
-def set_seed(seed: int = 13):
-    """Set random seed deterministik untuk Python, NumPy, dan PyTorch (CPU/GPU)."""
+def set_seed(seed: int = 13, deterministic: bool = False):
+    """Set random seed untuk Python, NumPy, dan PyTorch (CPU/GPU)."""
     rd.seed(seed)
     np.random.seed(seed)
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
-    torch.backends.cudnn.deterministic = True
-    torch.backends.cudnn.benchmark = False
+    torch.backends.cudnn.deterministic = deterministic
+    torch.backends.cudnn.benchmark = not deterministic
 
 
 def get_border_fill_value(pil_img: Image.Image) -> int:
@@ -215,41 +215,59 @@ class PlanktonArrayDataset(Dataset):
         return img, lbl
 
 
-def create_dataloaders(train_pair, val_pair, test_pair, batch_size: int = 16, seed: int = 13):
-    """Buat DataLoader deterministik untuk train/val/test."""
-    g = torch.Generator()
-    g.manual_seed(seed)
-    num_workers = 2 if os.name != "nt" else 0
-    pin = torch.cuda.is_available()
+class FastTensorLoader:
+    """
+    Loader berkecepatan tinggi berbasis tensor uint8 (hemat RAM/VRAM ~232 MB untuk 56.700x64x64).
+    Menghilangkan bottleneck Python DataLoader per-sampel di Windows & transfer CPU->GPU berulang,
+    dengan pengacakan deterministik menggunakan torch.Generator.
+    """
 
-    train_dataset = PlanktonArrayDataset(*train_pair)
-    val_dataset = PlanktonArrayDataset(*val_pair)
-    test_dataset = PlanktonArrayDataset(*test_pair)
+    def __init__(self, images_uint8: np.ndarray, labels: np.ndarray, batch_size: int,
+                 shuffle: bool = False, device=None, seed: int = 13):
+        self.device = device if device is not None else torch.device("cpu")
+        self.images = torch.from_numpy(images_uint8).to(self.device)
+        self.labels = torch.from_numpy(labels).long().to(self.device)
+        self.batch_size = batch_size
+        self.shuffle = shuffle
+        self.dataset = self.labels  # agar len(loader.dataset) tetap kompatibel
+        self.generator = torch.Generator()
+        self.generator.manual_seed(seed)
 
-    train_loader = DataLoader(
-        train_dataset,
-        batch_size=batch_size,
-        shuffle=True,
-        num_workers=num_workers,
-        pin_memory=pin,
-        generator=g,
+    def __len__(self):
+        return (len(self.labels) + self.batch_size - 1) // self.batch_size
+
+    def __iter__(self):
+        n = len(self.labels)
+        if self.shuffle:
+            perm = torch.randperm(n, generator=self.generator).to(self.device)
+            imgs = self.images[perm]
+            lbls = self.labels[perm]
+        else:
+            imgs = self.images
+            lbls = self.labels
+
+        for start in range(0, n, self.batch_size):
+            xb = imgs[start : start + self.batch_size].float().div_(255.0).unsqueeze(1)
+            yb = lbls[start : start + self.batch_size]
+            yield xb, yb
+
+
+def create_dataloaders(train_pair, val_pair, test_pair, batch_size: int = 16, seed: int = 13, device=None):
+    """Buat DataLoader cepat & deterministik untuk train/val/test."""
+    if device is None:
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+    train_loader = FastTensorLoader(
+        train_pair[0], train_pair[1], batch_size=batch_size, shuffle=True, device=device, seed=seed
     )
-    val_loader = DataLoader(
-        val_dataset,
-        batch_size=max(batch_size, 32),
-        shuffle=False,
-        num_workers=num_workers,
-        pin_memory=pin,
+    val_loader = FastTensorLoader(
+        val_pair[0], val_pair[1], batch_size=max(batch_size, 64), shuffle=False, device=device, seed=seed
     )
-    test_loader = DataLoader(
-        test_dataset,
-        batch_size=max(batch_size, 32),
-        shuffle=False,
-        num_workers=num_workers,
-        pin_memory=pin,
+    test_loader = FastTensorLoader(
+        test_pair[0], test_pair[1], batch_size=max(batch_size, 64), shuffle=False, device=device, seed=seed
     )
 
-    print(f"Train samples      : {len(train_dataset):,} ({len(train_loader)} batches/epoch)")
-    print(f"Val samples        : {len(val_dataset):,}")
-    print(f"Test samples       : {len(test_dataset):,}")
+    print(f"Train samples      : {len(train_loader.dataset):,} ({len(train_loader)} batches/epoch) [device={device}]")
+    print(f"Val samples        : {len(val_loader.dataset):,}")
+    print(f"Test samples       : {len(test_loader.dataset):,}")
     return train_loader, val_loader, test_loader

@@ -71,11 +71,13 @@ def train_model(
     weighted_class=None,
     save_dir: str = "results",
     run_tag: Optional[str] = None,
+    resume: bool = False,
 ):
     """
     Training loop + validasi sesuai Table I paper:
     - Default: CrossEntropyLoss, Adam (lr=1e-3), CosineAnnealingLR, 120 epochs,
       best checkpoint berdasarkan validation accuracy tertinggi.
+    - Mendukung auto-checkpoint & --resume agar aman bila sesi terputus.
     """
     out_dir = Path(save_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -98,31 +100,52 @@ def train_model(
 
     log_file = out_dir / f"training_{tag}.log"
     ckpt_file = out_dir / f"best_model_{tag}.pt"
+    resume_file = out_dir / f"last_state_{tag}.pt"
 
-    print(
-        f"\nStart Training [{tag}] | loss={loss_type} (ls={label_smoothing}) | "
-        f"opt={optimizer_name} (lr={lr}, wd={weight_decay}) | epochs={epochs}"
-    )
-
+    start_epoch = 0
     best_model = copy.deepcopy(model)
     best_val_acc = -1.0
     best_epoch = 0
     history = {"loss": [], "acc": [], "val_loss": [], "val_acc": [], "lr": []}
 
-    with open(log_file, "w", encoding="utf-8") as f:
-        f.write(
-            f"Model={model_name} | Tag={tag} | Loss={loss_type} | LS={label_smoothing} | "
-            f"Opt={optimizer_name} | LR={lr} | WD={weight_decay} | Epochs={epochs}\n"
+    if resume and resume_file.exists():
+        state = torch.load(resume_file, map_location=device, weights_only=False)
+        model.load_state_dict(state["model"])
+        optimizer.load_state_dict(state["optimizer"])
+        scheduler.load_state_dict(state["scheduler"])
+        start_epoch = int(state["epoch"])
+        best_val_acc = float(state["best_val_acc"])
+        best_epoch = int(state["best_epoch"])
+        history = state["history"]
+        if ckpt_file.exists():
+            best_model.load_state_dict(torch.load(ckpt_file, map_location=device, weights_only=True))
+        print(
+            f"\nResuming Training [{tag}] from Epoch {start_epoch + 1}/{epochs} "
+            f"(best_val_acc={best_val_acc:.4f} at Ep {best_epoch})"
         )
+    else:
+        print(
+            f"\nStart Training [{tag}] | loss={loss_type} (ls={label_smoothing}) | "
+            f"opt={optimizer_name} (lr={lr}, wd={weight_decay}) | epochs={epochs}"
+        )
+        with open(log_file, "w", encoding="utf-8") as f:
+            f.write(
+                f"Model={model_name} | Tag={tag} | Loss={loss_type} | LS={label_smoothing} | "
+                f"Opt={optimizer_name} | LR={lr} | WD={weight_decay} | Epochs={epochs}\n"
+            )
 
-    for epoch in range(epochs):
+    for epoch in range(start_epoch, epochs):
         t_ep = time.time()
         model.train()
-        running_loss, correct, total = 0.0, 0, 0
+        running_loss = torch.zeros(1, device=device)
+        correct = torch.zeros(1, device=device, dtype=torch.long)
+        total = 0
 
         for inputs, labels in train_loader:
-            inputs = inputs.to(device, non_blocking=True)
-            labels = labels.to(device, non_blocking=True)
+            if inputs.device != device:
+                inputs = inputs.to(device, non_blocking=True)
+            if labels.device != device:
+                labels = labels.to(device, non_blocking=True)
 
             optimizer.zero_grad(set_to_none=True)
             outputs = extract_logits(model(inputs), model_name)
@@ -131,29 +154,33 @@ def train_model(
             optimizer.step()
 
             bs = labels.size(0)
-            running_loss += loss.item() * bs
-            correct += (outputs.argmax(1) == labels).sum().item()
+            running_loss += loss.detach() * bs
+            correct += (outputs.argmax(1) == labels).sum()
             total += bs
 
         scheduler.step()
-        avg_loss = running_loss / total
-        accuracy = correct / total
+        avg_loss = (running_loss / total).item()
+        accuracy = (correct.float() / total).item()
 
         model.eval()
-        val_loss_sum, correct_val, total_val = 0.0, 0, 0
+        val_loss_sum = torch.zeros(1, device=device)
+        correct_val = torch.zeros(1, device=device, dtype=torch.long)
+        total_val = 0
         with torch.no_grad():
             for inputs, labels in val_loader:
-                inputs = inputs.to(device, non_blocking=True)
-                labels = labels.to(device, non_blocking=True)
+                if inputs.device != device:
+                    inputs = inputs.to(device, non_blocking=True)
+                if labels.device != device:
+                    labels = labels.to(device, non_blocking=True)
                 outputs = extract_logits(model(inputs), model_name)
                 loss = criterion(outputs, labels, alpha_tensor) if use_focal else criterion(outputs, labels)
                 bs = labels.size(0)
-                val_loss_sum += loss.item() * bs
-                correct_val += (outputs.argmax(1) == labels).sum().item()
+                val_loss_sum += loss * bs
+                correct_val += (outputs.argmax(1) == labels).sum()
                 total_val += bs
 
-        avg_val_loss = val_loss_sum / total_val
-        val_acc = correct_val / total_val
+        avg_val_loss = (val_loss_sum / total_val).item()
+        val_acc = (correct_val.float() / total_val).item()
         cur_lr = scheduler.get_last_lr()[0]
 
         history["loss"].append(avg_loss)
@@ -168,6 +195,19 @@ def train_model(
             best_model = copy.deepcopy(model)
             torch.save(best_model.state_dict(), ckpt_file)
 
+        torch.save(
+            {
+                "epoch": epoch + 1,
+                "model": model.state_dict(),
+                "optimizer": optimizer.state_dict(),
+                "scheduler": scheduler.state_dict(),
+                "best_val_acc": best_val_acc,
+                "best_epoch": best_epoch,
+                "history": history,
+            },
+            resume_file,
+        )
+
         ep_time = time.time() - t_ep
         log_line = (
             f"Epoch [{epoch + 1:3d}/{epochs}]  "
@@ -179,6 +219,8 @@ def train_model(
         with open(log_file, "a", encoding="utf-8") as f:
             f.write(log_line + "\n")
 
+    if resume_file.exists():
+        resume_file.unlink()
     pd.DataFrame(history).to_csv(out_dir / f"history_{tag}.csv", index=False)
     print(f"\nBest Val Acc: {best_val_acc:.4f} ({best_val_acc * 100:.2f}%) at Epoch {best_epoch}")
     print(f"Checkpoint saved -> {ckpt_file}")

@@ -1,0 +1,13 @@
+Model,Scenario,Resize,Optimizer,LR,Dropout,Label_Smoothing,Batch_Size,Best_Val_Epoch,Test_Acc_Pct,Macro_F1,Macro_ROC_AUC,Delta_vs_Baseline_Pct,Paper_Ratio_Pct
+Si-Recon,Baseline,Direct64,Adam,0.001,0.0,0.0,512,44,79.11,0.7898,0.9922,0.00,98.95
+Si-Recon,Exp 1,SquarePad64,Adam,0.001,0.0,0.0,512,35,76.44,0.7598,0.9906,-2.67,95.61
+Si-Recon,Exp 2,SquarePad64,AdamW,0.001,0.3,0.1,512,64,77.23,0.7679,0.9835,-1.88,96.60
+Si-Recon,Exp 3,SquarePad64,SGD+Nesterov,0.05,0.3,0.1,512,101,77.58,0.7742,0.9850,-1.53,97.04
+Si-DSC,Baseline,Direct64,Adam,0.001,0.0,0.0,512,47,73.78,0.7373,0.9901,0.00,92.51
+Si-DSC,Exp 1,SquarePad64,Adam,0.001,0.0,0.0,512,59,70.62,0.7030,0.9858,-3.16,88.55
+Si-DSC,Exp 2,SquarePad64,AdamW,0.001,0.3,0.1,512,73,69.04,0.6843,0.9703,-4.74,86.57
+Si-DSC,Exp 3,SquarePad64,SGD+Nesterov,0.05,0.3,0.1,512,111,74.77,0.7446,0.9791,+0.99,93.75
+Li-Net,Baseline,Direct64,Adam,0.001,0.0,0.0,512,91,68.64,0.6859,0.9836,0.00,94.43
+Li-Net,Exp 1,SquarePad64,Adam,0.001,0.0,0.0,512,63,68.54,0.6837,0.9804,-0.10,94.29
+Li-Net,Exp 2,SquarePad64,AdamW,0.001,0.3,0.1,512,109,67.95,0.6772,0.9577,-0.69,93.48
+Li-Net,Exp 3,SquarePad64,SGD+Nesterov,0.03,0.3,0.1,512,117,72.35,0.7226,0.9717,+3.70,99.53

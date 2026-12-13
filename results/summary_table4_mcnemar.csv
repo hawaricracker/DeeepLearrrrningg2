@@ -1,0 +1,4 @@
+Comparison,Both_Correct,Only_ModelA_Correct,Only_ModelB_Correct,Both_Incorrect,Total_Test,McNemar_mid_P,Significant_alpha_0_05
+Paper [1]: Si-Recon vs Si-DSC (Batch 16),1488,131,127,279,2025,0.8038,False
+Reproduction Baseline: Si-Recon vs Si-DSC (Batch 512),1391,211,103,320,2025,7.96e-10,True
+Reproduction Best: Si-Recon Base vs Si-DSC Exp 3 (Batch 512),1383,219,131,292,2025,2.35e-06,True
