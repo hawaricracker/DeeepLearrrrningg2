@@ -10,7 +10,7 @@ Repositori ini berisi implementasi ulang (reproduksi), tiga skenario eksperimen 
 
 - **Repositori GitHub:** https://github.com/hawaricracker/DeeepLearrrrningg2
 - **Pemetaan Paper ke Kode:** [`PAPER_TO_CODE.md`](PAPER_TO_CODE.md)
-- **Video Penjelasan YouTube (≤ 15 menit):** `[TBD — isi tautan video YouTube setelah diunggah]`
+- **Video Penjelasan YouTube (≤ 15 menit):** https://youtu.be/ioNOpdCxaTk
 
 ---
 
@@ -204,6 +204,6 @@ python benchmark_onnx.py --onnx-dir results/ --runs 1000 --out results/benchmark
 - [x] Benchmark ONNX (`Params`, `MACs`, ukuran `.onnx`, dan `ONNXRuntime CPU FPS`) selesai.
 - [x] `PAPER_TO_CODE.md` & rekap CSV di `results/` sinkron dengan Laporan Teknis IEEE.
 - [x] Laporan Teknis format **IEEE (5 halaman PDF)** selesai disusun.
-- [ ] Tautan **Video Penjelasan YouTube (maks. 15 menit)** diisi di `README.md` & halaman 5 Laporan PDF.
+- [x] Tautan **Video Penjelasan YouTube (maks. 15 menit)** telah ditambahkan (`https://youtu.be/ioNOpdCxaTk`).
 - [ ] Slide presentasi (5 menit inti) & latihan Q&A seluruh 6 lingkup.
-- [ ] Tag rilis GitHub **`v1.0`**.
+- [x] Tag rilis GitHub **`v1.0`**.
