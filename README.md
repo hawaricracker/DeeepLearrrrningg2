@@ -9,6 +9,8 @@ Repositori ini berisi implementasi ulang (reproduksi), tiga skenario eksperimen 
 ## Tautan Luaran Proyek
 
 - **Repositori GitHub:** https://github.com/hawaricracker/DeeepLearrrrningg2
+- **Laporan Teknis IEEE (PDF):** [`docs/Laporan-Tubes-DL-RA-Kelompok-5.pdf`](docs/Laporan-Tubes-DL-RA-Kelompok-5.pdf)
+- **Slide Presentasi (PDF):** [`docs/Slide-DL-RA-Kelompok-5.pdf`](docs/Slide-DL-RA-Kelompok-5.pdf)
 - **Pemetaan Paper ke Kode:** [`PAPER_TO_CODE.md`](PAPER_TO_CODE.md)
 - **Video Penjelasan YouTube (≤ 15 menit):** https://youtu.be/ioNOpdCxaTk
 
@@ -20,7 +22,7 @@ Repositori ini berisi implementasi ulang (reproduksi), tiga skenario eksperimen 
 |---|---|---|---|---|---|
 | **Anggota 1** | Muhammad Royhan Al-Fitra | `123140146` | `muhammad.123140146@student.itera.ac.id` | — | Data Pipeline (81 kelas), Reproduksi & Eksperimen `Si-Recon`, Uji McNemar |
 | **Anggota 2** | M. Fadhil Hawari | `123140147` | `mfadhil.123140147@student.itera.ac.id` | `@hawaricracker` | Base Code, Arsitektur Model (`model.py`), Reproduksi & Eksperimen `Si-DSC` |
-| **Anggota 3** | Muhammad Rafly Yahya R | `123140148` | `muhammad.123140148@student.itera.ac.id` | — | Reproduksi & Eksperimen `Li-Net`, Benchmark ONNX, Integrasi Kode & Laporan IEEE |
+| **Anggota 3** | Muhammad Rafly Yahya R | `123140148` | `muhammad.123140148@student.itera.ac.id` | `@Flywzen` | Reproduksi & Eksperimen `Li-Net`, Benchmark ONNX, Integrasi Kode & Laporan IEEE |
 
 > **Catatan Q&A Presentasi:** Seluruh anggota memahami dan siap menjelaskan keseluruhan 6 lingkup kode (preprocessing, arsitektur, training/validasi, pengujian, modifikasi peningkatan, dan protokol perbandingan).
 
@@ -205,5 +207,5 @@ python benchmark_onnx.py --onnx-dir results/ --runs 1000 --out results/benchmark
 - [x] `PAPER_TO_CODE.md` & rekap CSV di `results/` sinkron dengan Laporan Teknis IEEE.
 - [x] Laporan Teknis format **IEEE (5 halaman PDF)** selesai disusun.
 - [x] Tautan **Video Penjelasan YouTube (maks. 15 menit)** telah ditambahkan (`https://youtu.be/ioNOpdCxaTk`).
-- [ ] Slide presentasi (5 menit inti) & latihan Q&A seluruh 6 lingkup.
+- [x] Slide presentasi (10 slide PDF) siap di `docs/Slide-DL-RA-Kelompok-5.pdf` & siap Q&A seluruh 6 lingkup.
 - [x] Tag rilis GitHub **`v1.0`**.
